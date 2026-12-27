@@ -1,0 +1,7 @@
+-- SPDX-License-Identifier: MIT
+-- Optimized separable convolution specs re-exporting `hdrview_base` (and transitively `dsp_core`)
+-- with zero duplication.
+
+pub from Rattle.hdrview_base.specs use
+    clane_f32, clamp_coord, conv_horiz_f32, conv_horiz_int_f32, conv_vert_f32, fir_mac32,
+    lane_f32, zero32

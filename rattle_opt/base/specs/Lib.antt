@@ -1,0 +1,40 @@
+-- SPDX-License-Identifier: MIT
+-- Portable 1D/2D separable convolution specs reusing @rattle_dsp_proofs//dsp_core.
+
+pub from Rattle.dsp_core.specs use clane_f32, fir_mac32, lane_f32, zero32
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌
+from RattleIeee.Float use Float
+from native.Bool use ltb
+from std.Bool use cond
+from std.List use List
+
+-- Clamped 1D coordinate matching std::clamp(int(x) + int(k) - int(rx), 0, int(w) - 1) for w >= 1.
+abbrev pub clamp_coord : ℕ → ℕ → ℕ → ℕ → ℕ
+clamp_coord x k rx w =
+    cond (ltb (x + k) rx) 0
+        (cond (ltb (x + k) (w + rx)) (x + k - rx) (w - 1))
+
+-- Sequential binary32 horizontal FIR accumulation with edge clamping (matches upstream inner loop).
+abbrev pub conv_horiz_f32 : List Float → ℕ → ℕ → ℕ → List Float → ℕ → Float
+conv_horiz_f32 _ _ _ _ _ zero = zero32
+conv_horiz_f32 src w x rx taps (suc k) =
+    fir_mac32 (conv_horiz_f32 src w x rx taps k)
+              (lane_f32 src (clamp_coord x k rx w))
+              (lane_f32 taps k)
+
+-- Sequential binary32 horizontal FIR accumulation without clamping (interior pixels [rx, w - rx)).
+abbrev pub conv_horiz_int_f32 : List Float → ℕ → ℕ → List Float → ℕ → Float
+conv_horiz_int_f32 _ _ _ _ zero = zero32
+conv_horiz_int_f32 src x rx taps (suc k) =
+    fir_mac32 (conv_horiz_int_f32 src x rx taps k)
+              (lane_f32 src (x + k - rx))
+              (lane_f32 taps k)
+
+-- Sequential binary32 vertical FIR accumulation over row-major intermediate `horiz` of stride `w`.
+abbrev pub conv_vert_f32 : List Float → ℕ → ℕ → ℕ → List Float → ℕ → Float
+conv_vert_f32 _ _ _ _ _ zero = zero32
+conv_vert_f32 horiz w y x taps (suc k) =
+    fir_mac32 (conv_vert_f32 horiz w y x taps k)
+              (lane_f32 horiz ((y + k) * w + x))
+              (lane_f32 taps k)

@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting the proved `hdrview_base` and `hdrview_opt` separable
+//! convolution row kernels as `libhdrview_rattle.so`.
+
+use hdrview_base::{conv_horiz_row_base, conv_vert_row_base};
+use hdrview_opt::{conv_horiz_row_opt, conv_vert_row_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hdrview_conv_horiz_row_base(
+    src_row: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    taps: &[f32],
+    rx: usize,
+) -> i32 {
+    if w == 0 || w > 65536 || rx > 4096 {
+        return -1;
+    }
+    if src_row.len() < w || dst_row.len() < w || taps.len() != 2 * rx + 1 {
+        return -2;
+    }
+    conv_horiz_row_base(src_row, dst_row, w, taps, rx);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hdrview_conv_horiz_row_opt(
+    src_row: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    taps: &[f32],
+    rx: usize,
+) -> i32 {
+    if w == 0 || w > 65536 || rx > 4096 {
+        return -1;
+    }
+    if src_row.len() < w || dst_row.len() < w || taps.len() != 2 * rx + 1 {
+        return -2;
+    }
+    conv_horiz_row_opt(src_row, dst_row, w, taps, rx);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hdrview_conv_vert_row_base(
+    horiz: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    rows: usize,
+    y: usize,
+    taps_y: &[f32],
+    ry: usize,
+) -> i32 {
+    if w == 0 || w > 65536 || ry > 4096 || rows > 65536 || y >= rows || y + 2 * ry >= rows {
+        return -1;
+    }
+    if horiz.len() < rows * w || dst_row.len() < w || taps_y.len() != 2 * ry + 1 {
+        return -2;
+    }
+    conv_vert_row_base(horiz, dst_row, w, rows, y, taps_y, ry);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hdrview_conv_vert_row_opt(
+    horiz: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    rows: usize,
+    y: usize,
+    taps_y: &[f32],
+    ry: usize,
+) -> i32 {
+    if w == 0 || w > 65536 || ry > 4096 || rows > 65536 || y >= rows || y + 2 * ry >= rows {
+        return -1;
+    }
+    if horiz.len() < rows * w || dst_row.len() < w || taps_y.len() != 2 * ry + 1 {
+        return -2;
+    }
+    conv_vert_row_opt(horiz, dst_row, w, rows, y, taps_y, ry);
+    0
+}

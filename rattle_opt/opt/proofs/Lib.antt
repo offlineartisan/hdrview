@@ -1,0 +1,138 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.dsp_core.specs.Lemmas.GridIndex use idx2d_lt
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32_rec, splat_lane_eq
+from Rattle.hdrview_opt.crate.needs use
+    conv_horiz_row_opt-hr-init-goal,
+    conv_horiz_row_opt-hv-preserved-goal,
+    conv_vert_row_opt-vv-preserved-goal
+from Rattle.hdrview_opt.specs use
+    clane_f32, clamp_coord, conv_horiz_f32, conv_horiz_int_f32, conv_vert_f32, fir_mac32,
+    lane_f32, zero32
+from RattleIeee.Float use Float, canonicalize
+from native.List use elements, length, lengths, set
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    (auto, with_elements, canon, elements, lengths, elem_lane_f32_rec, idx2d_lt)
+
+-- For interior pixels [rx, w - rx), clamping is the identity for every tap k <= 2 * rx.
+pub clamp_interior_eq :
+    (w x rx k : ℕ) → 0 < w → rx ≤ x → x + rx < w → k ≤ 2 * rx
+    → clamp_coord x k rx w ≡ x + k - rx
+clamp_interior_eq w x rx k hw hlo hhi hk = grind only (hw, hlo, hhi, hk)
+
+-- Exact 0-ULP equivalence: unclamped interior FIR equals clamped FIR for all binary32 inputs.
+pub conv_horiz_int_eq_clamped :
+    (src : List Float) (w x rx : ℕ) (taps : List Float) (n : ℕ)
+    → 0 < w → rx ≤ x → x + rx < w → n ≤ 2 * rx + 1
+    → conv_horiz_int_f32 src x rx taps n ≡ conv_horiz_f32 src w x rx taps n
+conv_horiz_int_eq_clamped _ _ _ _ _ zero _ _ _ _ = refl
+conv_horiz_int_eq_clamped src w x rx taps (suc k) hw hlo hhi hn =
+    let ih = conv_horiz_int_eq_clamped src w x rx taps k hw hlo hhi omega in
+    let hc = clamp_interior_eq w x rx k hw hlo hhi omega in
+    (λ i. fir_mac32 (ih i) (lane_f32 src (sym hc i)) (lane_f32 taps k))
+
+pub conv_horiz_row_opt-hv-preserved {𝓁} : conv_horiz_row_opt-hv-preserved-goal {𝓁}
+conv_horiz_row_opt-hv-preserved known =
+    let hnext : known.ht.kt + 1 ≡ suc known.ht.kt = omega in
+    (omega, omega, known.store_f32x8.ensures.len ∙ known.hv.invariant.2,
+     λ i hi.
+       let hkeep = known.store_f32x8.ensures.before i omega in
+       ap canonicalize hkeep ∙ known.hv.invariant.3 i hi,
+     λ i hlo hhi.
+       let c : (i < known.hv.x) ⊎ (known.hv.x ≤ i) = omega in
+       elim c [
+         inl lt ↦
+           let hkeep = known.store_f32x8.ensures.before i lt in
+           ap canonicalize hkeep ∙ known.hv.invariant.4 i hlo lt
+       | inr ge ↦
+           let l = i - known.hv.x in
+           let hl : l < 8 = omega in
+           let hxl : known.hv.x + l ≡ i = omega in
+           let hst = known.store_f32x8.ensures.inside l hl in
+           let hnv = known.fir_mac_f32x8-nv.ensures.value l hl in
+           let hxv = known.load_f32x8-xv.ensures.value l hl in
+           let hav = known.load_f32x8-av.ensures.value l hl in
+           let hwk = splat_lane_eq 8 known.element-taps.value known.splat-wv.result l known.splat-wv.ensures.value hl in
+           let htap : known.element-taps.value ≡ lane_f32 known.args.taps.now known.ht.kt =
+               elem_lane_f32_rec known.args.taps.now known.ht.kt known.element-taps.value known.element-taps.is in
+           let hacc = known.hv.invariant.5 i ge omega in
+           let step = ap (conv_horiz_int_f32 known.args.src_row.now i known.args.rx known.args.taps.now) hnext in
+           let hs_idx : known.s_off.result + l ≡ i + known.ht.kt - known.args.rx = omega in
+           let hst' : clane_f32 known.borrow-store_f32x8.new i ≡ clane_f32 known.fir_mac_f32x8-nv.result l =
+               ap (clane_f32 known.borrow-store_f32x8.new) (sym hxl) ∙ ap canonicalize hst in
+           let hxv' : lane_f32 known.load_f32x8-xv.result l ≡ lane_f32 known.args.src_row.now (i + known.ht.kt - known.args.rx) =
+               hxv ∙ ap (lane_f32 known.args.src_row.now) hs_idx in
+           let hav' : lane_f32 known.load_f32x8-av.result l ≡ lane_f32 known.hv.dst_row i =
+               hav ∙ ap (lane_f32 known.hv.dst_row) hxl in
+           let hwk' : lane_f32 known.splat-wv.result l ≡ lane_f32 known.args.taps.now known.ht.kt = hwk ∙ htap in
+           hst' ∙ hnv
+           ∙ grind only (hxv', hav', hwk', hacc, step, canon)
+       ],
+     λ i hlo hhi.
+       let hkeep = known.store_f32x8.ensures.after i omega in
+       ap canonicalize hkeep ∙ known.hv.invariant.5 i omega hhi)
+
+pub conv_horiz_row_opt-hr-init {𝓁} : conv_horiz_row_opt-hr-init-goal {𝓁}
+conv_horiz_row_opt-hr-init known =
+    let hkt_eq : known.ht.kt ≡ known.ntaps.result = omega in
+    (omega, omega, known.ht.invariant.1,
+     λ i hi.
+       let c : (i < known.if-rx-w.in_lo) ⊎ (known.if-rx-w.in_lo ≤ i) = omega in
+       elim c [
+         inl lt ↦ known.ht.invariant.2 i lt
+       | inr ge ↦
+           let bounds : (known.args.rx ≤ i) × (i + known.args.rx < known.args.w) =
+               elim known.if-rx-w.branch [
+                 inl w1 ↦
+                   elim known.after-if-rx-w.branch [
+                     inl w2 ↦ (omega, omega)
+                   | inr w2 ↦ absurd (omega (ge, hi, w1.in_lo-is, w2.in_hi-is))
+                   ]
+               | inr w1 ↦
+                   elim known.after-if-rx-w.branch [
+                     inl w2 ↦ absurd (omega (w1.if-rx-w.is, w2.if-rx-w-2.is))
+                   | inr w2 ↦ absurd (omega (ge, hi, w1.in_lo-is, w2.in_hi-is))
+                   ]
+               ] in
+           known.ht.invariant.3 i ge hi
+           ∙ ap (conv_horiz_int_f32 known.args.src_row.now i known.args.rx known.args.taps.now) hkt_eq
+           ∙ conv_horiz_int_eq_clamped known.args.src_row.now known.args.w i known.args.rx known.args.taps.now known.ntaps.result omega bounds.0 bounds.1 omega
+       ])
+
+pub conv_vert_row_opt-vv-preserved {𝓁} : conv_vert_row_opt-vv-preserved-goal {𝓁}
+conv_vert_row_opt-vv-preserved known =
+    let hnext : known.vt.kt + 1 ≡ suc known.vt.kt = omega in
+    (omega, known.store_f32x8.ensures.len ∙ known.vv.invariant.1,
+     λ i hi.
+       let c : (i < known.vv.x) ⊎ (known.vv.x ≤ i) = omega in
+       elim c [
+         inl lt ↦
+           let hkeep = known.store_f32x8.ensures.before i lt in
+           ap canonicalize hkeep ∙ known.vv.invariant.2 i lt
+       | inr ge ↦
+           let l = i - known.vv.x in
+           let hl : l < 8 = omega in
+           let hxl : known.vv.x + l ≡ i = omega in
+           let hst = known.store_f32x8.ensures.inside l hl in
+           let hnv = known.fir_mac_f32x8-nv.ensures.value l hl in
+           let hxv = known.load_f32x8-xv.ensures.value l hl in
+           let hav = known.load_f32x8-av.ensures.value l hl in
+           let hwk = splat_lane_eq 8 known.element-taps_y.value known.splat-wv.result l known.splat-wv.ensures.value hl in
+           let htap : known.element-taps_y.value ≡ lane_f32 known.args.taps_y.now known.vt.kt =
+               elem_lane_f32_rec known.args.taps_y.now known.vt.kt known.element-taps_y.value known.element-taps_y.is in
+           let hacc = known.vv.invariant.3 i ge omega in
+           let step = ap (conv_vert_f32 known.args.horiz.now known.args.w known.args.y i known.args.taps_y.now) hnext in
+           grind only (hst, hnv, hxv, hav, hwk, htap, hacc, step, hxl, known.row_off.is, canon)
+       ],
+     λ i hlo hhi.
+       let hkeep = known.store_f32x8.ensures.after i omega in
+       ap canonicalize hkeep ∙ known.vv.invariant.3 i omega hhi)

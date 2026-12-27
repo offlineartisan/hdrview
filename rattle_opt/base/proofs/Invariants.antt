@@ -1,0 +1,42 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.hdrview_base.crate.given use conv_horiz_row_base-given, conv_vert_row_base-given
+from Rattle.hdrview_base.specs use clane_f32, conv_horiz_f32, conv_vert_f32
+from RattleIeee.Float use canonicalize
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub conv_horiz_row_base {𝓁} : conv_horiz_row_base-given {𝓁, _}
+conv_horiz_row_base = record {
+  hx = λ now.
+    (now.x ≤ now.w)
+    × (now.ntaps ≡ 2 * now.rx + 1)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.x →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_f32 now.src_row.now now.w i now.rx now.taps.now now.ntaps);
+  hx-measure = λ now. now.w - now.x;
+  hk = λ now.
+    (now.k ≤ now.ntaps)
+    × (canonicalize now.acc ≡ conv_horiz_f32 now.src_row.now now.w now.x now.rx now.taps.now now.k);
+  hk-measure = λ now. now.ntaps - now.k;
+}
+
+abbrev pub conv_vert_row_base {𝓁} : conv_vert_row_base-given {𝓁, _}
+conv_vert_row_base = record {
+  vx = λ now.
+    (now.x ≤ now.w)
+    × (now.ntaps ≡ 2 * now.ry + 1)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.x →
+        clane_f32 now.dst_row.old i
+        ≡ conv_vert_f32 now.horiz.now now.w now.y i now.taps_y.now now.ntaps);
+  vx-measure = λ now. now.w - now.x;
+  vk = λ now.
+    (now.k ≤ now.ntaps)
+    × (canonicalize now.acc ≡ conv_vert_f32 now.horiz.now now.w now.y now.x now.taps_y.now now.k);
+  vk-measure = λ now. now.ntaps - now.k;
+}

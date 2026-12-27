@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) AVX2 `f32x8`
+//! kernels for `wkjarosz/hdrview`'s `convolve_separable` (`src/edit/filters.cpp`):
+//! - Horizontal pass splits clamped left/right borders from unclamped interior SIMD.
+//! - Vertical pass flips loops to sequential row-major tap-outer SIMD.
+//! Reuses `@rattle_dsp_proofs//dsp_core` and matches `hdrview_base` bit-for-bit (`0 ULP` non-FMA).
+
+use core::simd::prelude::*;
+use dsp_core::{fir_mac32, fir_mac_f32x8, load_f32x8, store_f32x8};
+use hdrview_base::{clamp_coord_u, conv_horiz_row_base, conv_vert_row_base};
+
+/// Optimized horizontal pass: left/right clamped borders + unclamped interior tap-outer AVX2.
+#[inline(never)]
+pub fn conv_horiz_row_opt(
+    src_row: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    taps: &[f32],
+    rx: usize,
+)
+    requires {
+        (1 ≤ w)
+        × (w ≤ 65536)
+        × (rx ≤ 4096)
+        × (w ≤ length src_row.now)
+        × (w ≤ length dst_row.old)
+        × (2 * rx + 1 ≡ length taps.now)
+    }
+    ensures len { length dst_row.new ≡ length dst_row.old }
+    ensures val {
+        (x : ℕ) → x < w →
+            specs.clane_f32 dst_row.new x
+            ≡ specs.conv_horiz_f32 src_row.now w x rx taps.now (length taps.now)
+    }
+{
+    let ntaps = 2 * rx + 1;
+    let in_lo: usize = if rx < w { rx } else { w };
+    let in_hi: usize = if rx < w && rx < w - rx { w - rx } else { in_lo };
+
+    // Left border: clamped per tap.
+    let mut xl: usize = 0;
+    'hl: while xl < in_lo {
+        let mut acc: f32 = 0.0;
+        let mut k: usize = 0;
+        'hlk: while k < ntaps {
+            let idx = clamp_coord_u(xl, k, rx, w);
+            acc = fir_mac32(acc, src_row[idx], taps[k]);
+            k += 1;
+        }
+        dst_row[xl] = acc;
+        xl += 1;
+    }
+
+    // Zero interior [in_lo, in_hi).
+    let mut xz: usize = in_lo;
+    'hz: while xz < in_hi {
+        dst_row[xz] = 0.0;
+        xz += 1;
+    }
+
+    // Interior: tap-outer, contiguous unit-stride AVX2 f32x8 + scalar tail.
+    let mut kt: usize = 0;
+    'ht: while kt < ntaps {
+        let wk: f32 = taps[kt];
+        let wv: f32x8 = f32x8::splat(wk);
+        let mut x: usize = in_lo;
+        'hv: while x + 8 <= in_hi {
+            let s_off = x + kt - rx;
+            let xv = load_f32x8(src_row, s_off);
+            let av = load_f32x8(dst_row, x);
+            let nv = fir_mac_f32x8(av, xv, wv);
+            store_f32x8(dst_row, x, nv);
+            x += 8;
+        }
+        'htail: while x < in_hi {
+            let s_off = x + kt - rx;
+            dst_row[x] = fir_mac32(dst_row[x], src_row[s_off], wk);
+            x += 1;
+        }
+        kt += 1;
+    }
+
+    // Right border: clamped per tap.
+    let mut xr: usize = in_hi;
+    'hr: while xr < w {
+        let mut acc: f32 = 0.0;
+        let mut k: usize = 0;
+        'hrk: while k < ntaps {
+            let idx = clamp_coord_u(xr, k, rx, w);
+            acc = fir_mac32(acc, src_row[idx], taps[k]);
+            k += 1;
+        }
+        dst_row[xr] = acc;
+        xr += 1;
+    }
+}
+
+/// Optimized vertical pass: row-major tap-outer sequential AVX2 f32x8 + scalar tail.
+#[inline(never)]
+pub fn conv_vert_row_opt(
+    horiz: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    rows: usize,
+    y: usize,
+    taps_y: &[f32],
+    ry: usize,
+)
+    requires {
+        (1 ≤ w)
+        × (w ≤ 65536)
+        × (ry ≤ 4096)
+        × (y + 2 * ry < rows)
+        × (rows ≤ 65536)
+        × (rows * w ≤ length horiz.now)
+        × (w ≤ length dst_row.old)
+        × (2 * ry + 1 ≡ length taps_y.now)
+    }
+    ensures len { length dst_row.new ≡ length dst_row.old }
+    ensures val {
+        (x : ℕ) → x < w →
+            specs.clane_f32 dst_row.new x
+            ≡ specs.conv_vert_f32 horiz.now w y x taps_y.now (length taps_y.now)
+    }
+{
+    let ntaps = 2 * ry + 1;
+
+    // Zero output row.
+    let mut xz: usize = 0;
+    'vz: while xz < w {
+        dst_row[xz] = 0.0;
+        xz += 1;
+    }
+
+    // Tap-outer row-major accumulation: sequential unit-stride reads and writes.
+    let mut kt: usize = 0;
+    'vt: while kt < ntaps {
+        let wk: f32 = taps_y[kt];
+        let wv: f32x8 = f32x8::splat(wk);
+        let row_off: usize = (y + kt) * w;
+        let mut x: usize = 0;
+        'vv: while x + 8 <= w {
+            let xv = load_f32x8(horiz, row_off + x);
+            let av = load_f32x8(dst_row, x);
+            let nv = fir_mac_f32x8(av, xv, wv);
+            store_f32x8(dst_row, x, nv);
+            x += 8;
+        }
+        'vtail: while x < w {
+            dst_row[x] = fir_mac32(dst_row[x], horiz[row_off + x], wk);
+            x += 1;
+        }
+        kt += 1;
+    }
+}
+
+#[test]
+fn test_hdrview_opt_parity()
+    panics_only_if { ⊤ }
+{
+    let src: [f32; 19] = [
+        -1.5, 0.25, 3.0, -0.125, 2.5, 0.0, 1.75, -2.0, 0.5, 4.0,
+        -0.75, 1.125, 0.375, -3.25, 2.0, 0.0625, -1.0, 1.5, 0.875,
+    ];
+    let taps: [f32; 5] = [0.0625, 0.25, 0.375, 0.25, 0.0625];
+    let mut b1: [f32; 19] = [0.0; 19];
+    let mut o1: [f32; 19] = [0.0; 19];
+    conv_horiz_row_base(&src, &mut b1, 19, &taps, 2);
+    conv_horiz_row_opt(&src, &mut o1, 19, &taps, 2);
+    assert_eq!(b1[0].to_bits(), o1[0].to_bits());
+    assert_eq!(b1[2].to_bits(), o1[2].to_bits());
+    assert_eq!(b1[9].to_bits(), o1[9].to_bits());
+    assert_eq!(b1[10].to_bits(), o1[10].to_bits());
+    assert_eq!(b1[16].to_bits(), o1[16].to_bits());
+    assert_eq!(b1[18].to_bits(), o1[18].to_bits());
+
+    // Width smaller than kernel (w = 3 < 2*rx+1 = 5)
+    let mut b2: [f32; 3] = [0.0; 3];
+    let mut o2: [f32; 3] = [0.0; 3];
+    conv_horiz_row_base(&src, &mut b2, 3, &taps, 2);
+    conv_horiz_row_opt(&src, &mut o2, 3, &taps, 2);
+    assert_eq!(b2[0].to_bits(), o2[0].to_bits());
+    assert_eq!(b2[1].to_bits(), o2[1].to_bits());
+    assert_eq!(b2[2].to_bits(), o2[2].to_bits());
+
+    // Width = 1, rx = 0
+    let t0: [f32; 1] = [1.0];
+    let mut b3: [f32; 1] = [0.0; 1];
+    let mut o3: [f32; 1] = [0.0; 1];
+    conv_horiz_row_base(&src, &mut b3, 1, &t0, 0);
+    conv_horiz_row_opt(&src, &mut o3, 1, &t0, 0);
+    assert_eq!(b3[0].to_bits(), o3[0].to_bits());
+
+    // Vertical pass parity on odd width 19 (two 8-lane vectors + 3-lane tail)
+    let horiz: [f32; 57] = [
+        -1.5, 0.25, 3.0, -0.125, 2.5, 0.0, 1.75, -2.0, 0.5, 4.0, -0.75, 1.125, 0.375, -3.25, 2.0, 0.0625, -1.0, 1.5, 0.875,
+        0.5, -0.5, 1.0, 2.0, -1.0, 0.25, 0.75, 3.0, -2.5, 1.25, 0.125, -0.375, 2.25, 1.5, -3.0, 0.0, 0.5, -1.25, 4.0,
+        2.0, 1.0, -1.5, 0.5, 0.25, -2.0, 3.5, 1.25, -0.75, 0.0, 2.75, -1.0, 0.625, -0.125, 1.75, 2.5, -0.5, 0.25, -3.0,
+    ];
+    let ty: [f32; 3] = [0.25, 0.5, 0.25];
+    let mut vb: [f32; 19] = [0.0; 19];
+    let mut vo: [f32; 19] = [0.0; 19];
+    conv_vert_row_base(&horiz, &mut vb, 19, 3, 0, &ty, 1);
+    conv_vert_row_opt(&horiz, &mut vo, 19, 3, 0, &ty, 1);
+    assert_eq!(vb[0].to_bits(), vo[0].to_bits());
+    assert_eq!(vb[7].to_bits(), vo[7].to_bits());
+    assert_eq!(vb[8].to_bits(), vo[8].to_bits());
+    assert_eq!(vb[15].to_bits(), vo[15].to_bits());
+    assert_eq!(vb[16].to_bits(), vo[16].to_bits());
+    assert_eq!(vb[18].to_bits(), vo[18].to_bits());
+}

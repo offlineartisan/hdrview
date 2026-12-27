@@ -1,0 +1,125 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.hdrview_opt.crate.given use conv_horiz_row_opt-given, conv_vert_row_opt-given
+from Rattle.hdrview_opt.specs use clane_f32, conv_horiz_f32, conv_horiz_int_f32, conv_vert_f32, zero32
+from RattleIeee.Float use canonicalize
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub conv_horiz_row_opt {𝓁} : conv_horiz_row_opt-given {𝓁, _}
+conv_horiz_row_opt = record {
+  hl = λ now.
+    (now.xl ≤ now.in_lo)
+    × (now.in_lo ≤ now.in_hi)
+    × (now.in_hi ≤ now.w)
+    × (now.ntaps ≡ 2 * now.rx + 1)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.xl →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_f32 now.src_row.now now.w i now.rx now.taps.now now.ntaps);
+  hl-measure = λ now. now.in_lo - now.xl;
+  hlk = λ now.
+    (now.k ≤ now.ntaps)
+    × (canonicalize now.acc ≡ conv_horiz_f32 now.src_row.now now.w now.xl now.rx now.taps.now now.k);
+  hlk-measure = λ now. now.ntaps - now.k;
+  hz = λ now.
+    (now.in_lo ≤ now.xz)
+    × (now.xz ≤ now.in_hi)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.in_lo →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_f32 now.src_row.now now.w i now.rx now.taps.now now.ntaps)
+    × ((i : ℕ) → now.in_lo ≤ i → i < now.xz →
+        clane_f32 now.dst_row.old i ≡ zero32);
+  hz-measure = λ now. now.in_hi - now.xz;
+  ht = λ now.
+    (now.kt ≤ now.ntaps)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.in_lo →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_f32 now.src_row.now now.w i now.rx now.taps.now now.ntaps)
+    × ((i : ℕ) → now.in_lo ≤ i → i < now.in_hi →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_int_f32 now.src_row.now i now.rx now.taps.now now.kt);
+  ht-measure = λ now. now.ntaps - now.kt;
+  hv = λ now.
+    (now.in_lo ≤ now.x)
+    × (now.x ≤ now.in_hi)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.in_lo →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_f32 now.src_row.now now.w i now.rx now.taps.now now.ntaps)
+    × ((i : ℕ) → now.in_lo ≤ i → i < now.x →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_int_f32 now.src_row.now i now.rx now.taps.now (now.kt + 1))
+    × ((i : ℕ) → now.x ≤ i → i < now.in_hi →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_int_f32 now.src_row.now i now.rx now.taps.now now.kt);
+  hv-measure = λ now. now.in_hi - now.x;
+  htail = λ now.
+    (now.in_lo ≤ now.x)
+    × (now.x ≤ now.in_hi)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.in_lo →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_f32 now.src_row.now now.w i now.rx now.taps.now now.ntaps)
+    × ((i : ℕ) → now.in_lo ≤ i → i < now.x →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_int_f32 now.src_row.now i now.rx now.taps.now (now.kt + 1))
+    × ((i : ℕ) → now.x ≤ i → i < now.in_hi →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_int_f32 now.src_row.now i now.rx now.taps.now now.kt);
+  htail-measure = λ now. now.in_hi - now.x;
+  hr = λ now.
+    (now.in_hi ≤ now.xr)
+    × (now.xr ≤ now.w)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.xr →
+        clane_f32 now.dst_row.old i
+        ≡ conv_horiz_f32 now.src_row.now now.w i now.rx now.taps.now now.ntaps);
+  hr-measure = λ now. now.w - now.xr;
+  hrk = λ now.
+    (now.k ≤ now.ntaps)
+    × (canonicalize now.acc ≡ conv_horiz_f32 now.src_row.now now.w now.xr now.rx now.taps.now now.k);
+  hrk-measure = λ now. now.ntaps - now.k;
+}
+
+abbrev pub conv_vert_row_opt {𝓁} : conv_vert_row_opt-given {𝓁, _}
+conv_vert_row_opt = record {
+  vz = λ now.
+    (now.xz ≤ now.w)
+    × (now.ntaps ≡ 2 * now.ry + 1)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.xz → clane_f32 now.dst_row.old i ≡ zero32);
+  vz-measure = λ now. now.w - now.xz;
+  vt = λ now.
+    (now.kt ≤ now.ntaps)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.w →
+        clane_f32 now.dst_row.old i
+        ≡ conv_vert_f32 now.horiz.now now.w now.y i now.taps_y.now now.kt);
+  vt-measure = λ now. now.ntaps - now.kt;
+  vv = λ now.
+    (now.x ≤ now.w)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.x →
+        clane_f32 now.dst_row.old i
+        ≡ conv_vert_f32 now.horiz.now now.w now.y i now.taps_y.now (now.kt + 1))
+    × ((i : ℕ) → now.x ≤ i → i < now.w →
+        clane_f32 now.dst_row.old i
+        ≡ conv_vert_f32 now.horiz.now now.w now.y i now.taps_y.now now.kt);
+  vv-measure = λ now. now.w - now.x;
+  vtail = λ now.
+    (now.x ≤ now.w)
+    × (length now.dst_row.old ≡ length now.args.dst_row.old)
+    × ((i : ℕ) → i < now.x →
+        clane_f32 now.dst_row.old i
+        ≡ conv_vert_f32 now.horiz.now now.w now.y i now.taps_y.now (now.kt + 1))
+    × ((i : ℕ) → now.x ≤ i → i < now.w →
+        clane_f32 now.dst_row.old i
+        ≡ conv_vert_f32 now.horiz.now now.w now.y i now.taps_y.now now.kt);
+  vtail-measure = λ now. now.w - now.x;
+}

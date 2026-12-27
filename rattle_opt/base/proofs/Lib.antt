@@ -1,0 +1,94 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use canon
+from Rattle.dsp_core.specs.Lemmas.GridIndex use idx2d_lt
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use elem_lane_f32_rec
+from Rattle.hdrview_base.crate.needs use
+    conv_horiz_row_base-hk-preserved-goal,
+    conv_horiz_row_base-hx-preserved-goal,
+    conv_vert_row_base-vk-preserved-goal,
+    conv_vert_row_base-vx-preserved-goal
+from Rattle.hdrview_base.specs use clane_f32, conv_horiz_f32, conv_vert_f32, fir_mac32, lane_f32
+from RattleIeee.Float use canonicalize
+from native.List use elements, get_elem?, length, lengths, set
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    (auto, with_elements, canon, elements, lengths, elem_lane_f32_rec, idx2d_lt)
+
+pub conv_horiz_row_base-hk-preserved {𝓁} : conv_horiz_row_base-hk-preserved-goal {𝓁}
+conv_horiz_row_base-hk-preserved known =
+    let hnext : known.k.result ≡ suc known.hk.k = omega in
+    let step = ap (conv_horiz_f32 known.args.src_row.now known.args.w known.hx.x known.args.rx known.args.taps.now) hnext in
+    let hsrc : known.element-src_row.value ≡ lane_f32 known.args.src_row.now known.clamp_coord_u-idx.result =
+        elem_lane_f32_rec known.args.src_row.now known.clamp_coord_u-idx.result known.element-src_row.value known.element-src_row.is in
+    let htaps : known.element-taps.value ≡ lane_f32 known.args.taps.now known.hk.k =
+        elem_lane_f32_rec known.args.taps.now known.hk.k known.element-taps.value known.element-taps.is in
+    let hacc = known.hk.invariant.1 in
+    let hidx = known.clamp_coord_u-idx.ensures.value.0 in
+    let hf = known.fir_mac32-acc.ensures in
+    (omega,
+     grind only (step, hsrc, htaps, hacc, hidx, hf, canon))
+
+pub conv_horiz_row_base-hx-preserved {𝓁} : conv_horiz_row_base-hx-preserved-goal {𝓁}
+conv_horiz_row_base-hx-preserved known =
+    let hlen : length (set known.hx.dst_row known.hx.x known.hk.acc) ≡ length known.args.dst_row.old =
+        grind only (known.hx.invariant.2, lengths) in
+    let hk_eq : known.hk.k ≡ known.ntaps.result = omega in
+    (omega, omega, hlen, λ i hi.
+        let c : (i ≡ known.hx.x) ⊎ (i < known.hx.x) = omega in
+        elim c [
+          inl eq ↦
+            let he : clane_f32 (set known.hx.dst_row known.hx.x known.hk.acc) i
+                     ≡ canonicalize known.hk.acc =
+                grind only (eq, known.hx.dst_row-keeps_length, known.requires, known.hx-test.is, elements, elem_lane_f32_rec) in
+            he ∙ known.hk.invariant.1
+            ∙ ap (conv_horiz_f32 known.args.src_row.now known.args.w known.hx.x known.args.rx known.args.taps.now) hk_eq
+            ∙ ap (λ j. conv_horiz_f32 known.args.src_row.now known.args.w j known.args.rx known.args.taps.now known.ntaps.result) (sym eq)
+        | inr lt ↦
+            let he : clane_f32 (set known.hx.dst_row known.hx.x known.hk.acc) i
+                     ≡ clane_f32 known.hx.dst_row i =
+                grind only (lt, known.hx.dst_row-keeps_length, known.requires, known.hx-test.is, elements, elem_lane_f32_rec) in
+            he ∙ known.hx.invariant.3 i lt
+        ])
+
+pub conv_vert_row_base-vk-preserved {𝓁} : conv_vert_row_base-vk-preserved-goal {𝓁}
+conv_vert_row_base-vk-preserved known =
+    let hnext : known.k.result ≡ suc known.vk.k = omega in
+    let step = ap (conv_vert_f32 known.args.horiz.now known.args.w known.args.y known.vx.x known.args.taps_y.now) hnext in
+    let hh : known.element-horiz.value ≡ lane_f32 known.args.horiz.now known.idx.result =
+        elem_lane_f32_rec known.args.horiz.now known.idx.result known.element-horiz.value known.element-horiz.is in
+    let hidx : known.idx.result ≡ (known.args.y + known.vk.k) * known.args.w + known.vx.x = known.idx.is in
+    let htaps : known.element-taps_y.value ≡ lane_f32 known.args.taps_y.now known.vk.k =
+        elem_lane_f32_rec known.args.taps_y.now known.vk.k known.element-taps_y.value known.element-taps_y.is in
+    let hacc = known.vk.invariant.1 in
+    let hf = known.fir_mac32-acc.ensures in
+    (omega,
+     grind only (step, hh, hidx, htaps, hacc, hf, canon))
+
+pub conv_vert_row_base-vx-preserved {𝓁} : conv_vert_row_base-vx-preserved-goal {𝓁}
+conv_vert_row_base-vx-preserved known =
+    let hlen : length (set known.vx.dst_row known.vx.x known.vk.acc) ≡ length known.args.dst_row.old =
+        grind only (known.vx.invariant.2, lengths) in
+    let hk_eq : known.vk.k ≡ known.ntaps.result = omega in
+    (omega, omega, hlen, λ i hi.
+        let c : (i ≡ known.vx.x) ⊎ (i < known.vx.x) = omega in
+        elim c [
+          inl eq ↦
+            let he : clane_f32 (set known.vx.dst_row known.vx.x known.vk.acc) i
+                     ≡ canonicalize known.vk.acc =
+                grind only (eq, known.vx.dst_row-keeps_length, known.requires, known.vx-test.is, elements, elem_lane_f32_rec) in
+            he ∙ known.vk.invariant.1
+            ∙ ap (conv_vert_f32 known.args.horiz.now known.args.w known.args.y known.vx.x known.args.taps_y.now) hk_eq
+            ∙ ap (λ j. conv_vert_f32 known.args.horiz.now known.args.w known.args.y j known.args.taps_y.now known.ntaps.result) (sym eq)
+        | inr lt ↦
+            let he : clane_f32 (set known.vx.dst_row known.vx.x known.vk.acc) i
+                     ≡ clane_f32 known.vx.dst_row i =
+                grind only (lt, known.vx.dst_row-keeps_length, known.requires, known.vx-test.is, elements, elem_lane_f32_rec) in
+            he ∙ known.vx.invariant.3 i lt
+        ])

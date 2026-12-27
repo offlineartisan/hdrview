@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) scalar baseline
+//! kernels modeling `wkjarosz/hdrview`'s `convolve_separable` (`src/edit/filters.cpp`),
+//! reusing `@rattle_dsp_proofs//dsp_core`.
+
+use dsp_core::fir_mac32;
+
+/// Clamp `x + k - rx` into `[0, w - 1]` using unsigned arithmetic.
+#[inline(always)]
+pub fn clamp_coord_u(x: usize, k: usize, rx: usize, w: usize) -> usize
+    requires {
+        (1 ≤ w)
+        × (x < w)
+        × (k ≤ 2 * rx)
+        × (w + 2 * rx + 1 ≤ 1000000000)
+    }
+    ensures {
+        (result ≡ specs.clamp_coord x k rx w)
+        × (result < w)
+    }
+{
+    let sum = x + k;
+    if sum < rx {
+        0
+    } else if sum < w + rx {
+        sum - rx
+    } else {
+        w - 1
+    }
+}
+
+/// Baseline horizontal pass over one row, calling `clamp_coord_u` on every tap.
+#[inline(never)]
+pub fn conv_horiz_row_base(
+    src_row: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    taps: &[f32],
+    rx: usize,
+)
+    requires {
+        (1 ≤ w)
+        × (w ≤ 65536)
+        × (rx ≤ 4096)
+        × (w ≤ length src_row.now)
+        × (w ≤ length dst_row.old)
+        × (2 * rx + 1 ≡ length taps.now)
+    }
+    ensures len { length dst_row.new ≡ length dst_row.old }
+    ensures val {
+        (x : ℕ) → x < w →
+            specs.clane_f32 dst_row.new x
+            ≡ specs.conv_horiz_f32 src_row.now w x rx taps.now (length taps.now)
+    }
+{
+    let ntaps = 2 * rx + 1;
+    let mut x: usize = 0;
+    'hx: while x < w {
+        let mut acc: f32 = 0.0;
+        let mut k: usize = 0;
+        'hk: while k < ntaps {
+            let idx = clamp_coord_u(x, k, rx, w);
+            acc = fir_mac32(acc, src_row[idx], taps[k]);
+            k += 1;
+        }
+        dst_row[x] = acc;
+        x += 1;
+    }
+}
+
+/// Baseline vertical pass over one output row `y`, striding down columns per pixel.
+#[inline(never)]
+pub fn conv_vert_row_base(
+    horiz: &[f32],
+    dst_row: &mut [f32],
+    w: usize,
+    rows: usize,
+    y: usize,
+    taps_y: &[f32],
+    ry: usize,
+)
+    requires {
+        (1 ≤ w)
+        × (w ≤ 65536)
+        × (ry ≤ 4096)
+        × (y + 2 * ry < rows)
+        × (rows ≤ 65536)
+        × (rows * w ≤ length horiz.now)
+        × (w ≤ length dst_row.old)
+        × (2 * ry + 1 ≡ length taps_y.now)
+    }
+    ensures len { length dst_row.new ≡ length dst_row.old }
+    ensures val {
+        (x : ℕ) → x < w →
+            specs.clane_f32 dst_row.new x
+            ≡ specs.conv_vert_f32 horiz.now w y x taps_y.now (length taps_y.now)
+    }
+{
+    let ntaps = 2 * ry + 1;
+    let mut x: usize = 0;
+    'vx: while x < w {
+        let mut acc: f32 = 0.0;
+        let mut k: usize = 0;
+        'vk: while k < ntaps {
+            let idx = (y + k) * w + x;
+            acc = fir_mac32(acc, horiz[idx], taps_y[k]);
+            k += 1;
+        }
+        dst_row[x] = acc;
+        x += 1;
+    }
+}
+
+#[test]
+fn test_hdrview_base()
+    panics_only_if { ⊤ }
+{
+    assert_eq!(clamp_coord_u(0, 0, 2, 1), 0);
+    assert_eq!(clamp_coord_u(0, 4, 2, 1), 0);
+    assert_eq!(clamp_coord_u(0, 0, 2, 5), 0);
+    assert_eq!(clamp_coord_u(2, 2, 2, 5), 2);
+    assert_eq!(clamp_coord_u(4, 4, 2, 5), 4);
+
+    let src: [f32; 5] = [0.0, 0.0, 1.0, 0.0, 0.0];
+    let taps: [f32; 3] = [0.25, 0.5, 0.25];
+    let mut dst: [f32; 5] = [0.0; 5];
+    conv_horiz_row_base(&src, &mut dst, 5, &taps, 1);
+    assert_eq!(dst[0].to_bits(), 0.0_f32.to_bits());
+    assert_eq!(dst[1].to_bits(), 0.25_f32.to_bits());
+    assert_eq!(dst[2].to_bits(), 0.5_f32.to_bits());
+    assert_eq!(dst[3].to_bits(), 0.25_f32.to_bits());
+    assert_eq!(dst[4].to_bits(), 0.0_f32.to_bits());
+
+    let horiz: [f32; 15] = [
+        0.0, 0.0, 0.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 0.0, 0.0, 0.0,
+    ];
+    let mut vdst: [f32; 5] = [0.0; 5];
+    conv_vert_row_base(&horiz, &mut vdst, 5, 3, 0, &taps, 1);
+    assert_eq!(vdst[2].to_bits(), 0.5_f32.to_bits());
+    assert_eq!(vdst[0].to_bits(), 0.0_f32.to_bits());
+}
