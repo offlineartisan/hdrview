@@ -1,7 +1,7 @@
 # Target Sheet: `wkjarosz/hdrview`
 
 - **Upstream repo:** `https://github.com/wkjarosz/hdrview` (default branch: `master`, commit `0cb0560`)
-- **Checkout dir:** `/home/offlineartisan/code/rattle-scratchpad/hdrview`
+- **Checkout dir:** `<repo>`
 - **Root license:** `BSD-3-Clause` (`LICENSE.txt`)
 - **Target file license:** `BSD-3-Clause` (`src/edit/filters.cpp:1-5`, `src/array2d.h:1-5`, `tests/test_filters.cpp:1-5`)
 - **AI policy:** AI-friendly (`CLAUDE.md` present; only notes `dacap/clip` bans AI-co-authored contributions, so fixes to `clip` stay in HDRView).
